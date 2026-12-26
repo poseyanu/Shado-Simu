@@ -203,6 +203,44 @@ hr{border:0;border-top:1px solid #465064;margin:16px 0}
   .board-player.opponent{flex-basis:25%}
 }
 
+
+/* ===== 対戦画面の調整・カード置き場 ===== */
+#matchBoard:not(.hidden){height:calc(100dvh - 12px);min-height:0;gap:3px;padding:3px;overflow:hidden}
+.board-layout{grid-template-columns:104px minmax(0,1fr) 104px;gap:5px}
+.board-player{padding:4px;gap:3px}
+.board-player.opponent{flex:0 0 22%}
+.board-hand{height:62px}
+.board-hand-card{height:60px;width:47px;flex-basis:47px}
+.board-slot{min-height:65px;max-height:118px}
+.board-card-values{gap:2px}
+.board-card-values button{min-height:19px;padding:0 5px}
+.board-zone-modal{position:fixed;inset:0;z-index:1200;background:#000b;display:flex;align-items:center;justify-content:center;padding:12px}
+.board-zone-box{width:min(720px,100%);max-height:88dvh;overflow:auto;background:#202838;border:1px solid #64748b;border-radius:10px;padding:12px}
+.board-zone-title{font-weight:bold;font-size:17px;margin-bottom:10px}
+.board-zone-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px}
+.board-zone-card{min-width:0;display:flex;flex-direction:column;gap:4px;padding:5px;background:#293346;border:1px solid #64748b;border-radius:7px;color:white}
+.board-zone-card img{width:100%;height:105px;object-fit:contain;background:#171d29}
+.board-zone-card span{font-size:11px;overflow-wrap:anywhere}
+.board-zone-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.board-zone-actions button{flex:1;min-width:90px}
+.board-side .board-counter{font-size:11px;padding:3px}
+.board-side .board-counter button{width:24px;min-height:23px}
+.board-deck-button{min-height:58px!important;font-weight:bold}
+.board-hand,.board-field,.board-deck-drop{outline-offset:-2px}
+.board-drop-active{outline:2px dashed #93c5fd!important;background:#263b54!important}
+@media(max-width:700px){
+ #matchBoard:not(.hidden){height:calc(100dvh - 10px)}
+ .board-layout{grid-template-columns:76px minmax(0,1fr) 76px;gap:3px}
+ .board-side button{font-size:10px;min-height:32px;padding:2px}
+ .board-player.opponent{flex-basis:20%}
+ .board-hand{height:54px}
+ .board-hand-card{height:52px;width:40px;flex-basis:40px;margin:0 -6px}
+ .board-slot{min-height:56px;max-height:92px}
+ .board-card-values button{font-size:9px;padding:0 3px}
+ .board-zone-grid{grid-template-columns:repeat(auto-fill,minmax(76px,1fr))}
+ .board-zone-card img{height:88px}
+}
+
 </style>
                           </head>
                           <body>
@@ -379,9 +417,10 @@ hr{border:0;border-top:1px solid #465064;margin:16px 0}
   <div class="board-layout">
     <aside class="board-side">
       <button onclick="showBoardLog()">カード使用履歴</button>
-      <button onclick="showBoardTokens()">トークン</button>
-      <button onclick="showBoardGrave('grave')">破壊されたカード</button>
-      <button onclick="showBoardGrave('banished')">消滅されたカード</button>
+      <button id="boardTokensButton" onclick="showBoardTokens()">トークン</button>
+      <button id="boardDestroyedButton" onclick="showBoardZone('destroyed')">破壊</button>
+      <button id="boardDiscardedButton" onclick="showBoardZone('discarded')">捨てた</button>
+      <button id="boardFusedButton" onclick="showBoardZone('fused')">融合</button>
       <div class="board-counter"><span>進化権</span><button onclick="changeBoardCounter('evo',-1)">−</button><b id="boardEvo">2</b><button onclick="changeBoardCounter('evo',1)">＋</button></div>
       <div class="board-counter"><span>体力</span><button onclick="changeBoardCounter('hp',-1)">−</button><b id="boardHp">20</b><button onclick="changeBoardCounter('hp',1)">＋</button></div>
     </aside>
@@ -403,7 +442,7 @@ hr{border:0;border-top:1px solid #465064;margin:16px 0}
     </div>
     <aside class="board-side">
       <button class="board-end-turn" onclick="endBoardTurn()">ターン終了</button>
-      <button onclick="drawBoardCard()">デッキからドロー</button>
+      <button class="board-deck-button" id="boardDeckButton" onclick="showBoardDeckMenu()">デッキ<br><span id="myDeckCount">0</span></button>
       <div class="board-counter"><span>墓地</span><button onclick="changeBoardCounter('graveCount',-1)">−</button><b id="boardGraveCount">0</b><button onclick="changeBoardCounter('graveCount',1)">＋</button></div>
       <div class="board-counter"><span>自由カウント</span><button onclick="changeBoardCounter('free',-1)">−</button><b id="boardFree">0</b><button onclick="changeBoardCounter('free',1)">＋</button></div>
       <div class="board-log" id="boardLog">対戦を開始しました。</div>
@@ -1660,9 +1699,11 @@ let boardState = null;
     deck: cards,
     hand: [],
     field: [],
-    grave: [],
-    banished: [],
+    destroyed: [],
+    discarded: [],
+    fused: [],
     history: [],
+    graveCount: 0,
     hp: 20,
     evo: 2,
     free: 0,
@@ -1713,198 +1754,177 @@ function playBoardCard(uid) {
   const instance = boardState.hand[index];
   const card = boardCardData(instance);
   if (!card) return;
-
   if (card.type === "スペル") {
     boardState.hand.splice(index, 1);
-    boardState.grave.push(instance);
-    addBoardLog(card.name + "を使用（墓地へ）");
+    addBoardLog(card.name + "を使用");
   } else {
     if (boardState.field.length >= 5) {
       alert("場には5枚までしか置けないよ！");
       return;
     }
     boardState.hand.splice(index, 1);
-    boardState.field.push({
-      ...instance,
-      attack: 1,
-      defense: 1,
-      countdown: 1,
-      evolved: false
-    });
+    boardState.field.push({ ...instance, attack: 1, defense: 1, countdown: 1, evolved: false });
     addBoardLog(card.name + "を場に出した");
   }
   renderBoard();
 }
 
+function adjustBoardValue(uid, key, amount) {
+  const instance = boardState?.field.find(c => c.uid === uid);
+  if (!instance) return;
+  instance[key] = Math.max(0, Number(instance[key] || 0) + amount);
+  renderBoard();
+}
+
 function renderBoardCard(instance, index) {
   const card = boardCardData(instance);
-  const button = document.createElement("button");
+  const button = document.createElement("div");
   button.className = "board-card";
+  button.draggable = true;
+  button.addEventListener("dragstart", e => e.dataTransfer.setData("text/plain", JSON.stringify({from:"field",uid:instance.uid})));
   button.title = card?.name || "カード";
-  button.onclick = () => editBoardCard(index);
-
-  const art = document.createElement("div");
-  art.className = "board-card-art";
+  const art = document.createElement("div"); art.className = "board-card-art";
   if (card?.imageUrl) {
     const img = document.createElement("img");
-    img.src = instance.evolved && card.evolvedImageUrl
-      ? card.evolvedImageUrl : card.imageUrl;
-    img.alt = card.name;
-    img.onerror = () => { img.remove(); art.textContent = card.name; };
+    img.src = instance.evolved && card.evolvedImageUrl ? card.evolvedImageUrl : card.imageUrl;
+    img.alt = card.name; img.onerror = () => { img.remove(); art.textContent = card.name; };
     art.appendChild(img);
-  } else {
-    art.textContent = card?.name || "カード情報なし";
-  }
-
-  const name = document.createElement("div");
-  name.className = "board-card-name";
-  name.textContent = card?.name || "カード情報なし";
-  const values = document.createElement("div");
-  values.className = "board-card-values";
-
+  } else art.textContent = card?.name || "カード情報なし";
+  const name = document.createElement("div"); name.className = "board-card-name"; name.textContent = card?.name || "カード情報なし";
+  const values = document.createElement("div"); values.className = "board-card-values";
+  const makeControl = (label, key, delta) => {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = label;
+    b.onclick = e => { e.stopPropagation(); adjustBoardValue(instance.uid,key,delta); };
+    return b;
+  };
   if (card?.type === "アミュレット") {
-    values.textContent = "残り " + instance.countdown;
+    values.append(makeControl("−","countdown",-1), document.createTextNode(String(instance.countdown ?? 1)), makeControl("＋","countdown",1));
   } else {
-    values.textContent = instance.attack + " / " + instance.defense;
+    values.append(makeControl("−","attack",-1), document.createTextNode(String(instance.attack ?? 1)), makeControl("＋","attack",1), document.createTextNode(" / "), makeControl("−","defense",-1), document.createTextNode(String(instance.defense ?? 1)), makeControl("＋","defense",1));
   }
-
-  button.append(art, name, values);
+  button.append(art,name,values);
   return button;
+}
+
+function addDropHandlers(element, destination) {
+  element.addEventListener("dragover", e => { e.preventDefault(); element.classList.add("board-drop-active"); });
+  element.addEventListener("dragleave", () => element.classList.remove("board-drop-active"));
+  element.addEventListener("drop", e => {
+    e.preventDefault(); element.classList.remove("board-drop-active");
+    let payload; try { payload = JSON.parse(e.dataTransfer.getData("text/plain")); } catch { return; }
+    moveBoardCard(payload, destination);
+  });
+}
+
+function moveBoardCard(payload, destination) {
+  if (!boardState) return;
+  let source = payload.from === "hand" ? boardState.hand : payload.from === "field" ? boardState.field : null;
+  if (!source) return;
+  const index = source.findIndex(c => c.uid === payload.uid);
+  if (index < 0) return;
+  const instance = source[index];
+  if (destination === "field" && boardState.field.length >= 5 && payload.from !== "field") { alert("場には5枚までしか置けないよ！"); return; }
+  if (destination === "hand" && boardState.hand.length >= 9 && payload.from !== "hand") { alert("手札は9枚までだよ！"); return; }
+  if (["destroyed","discarded","fused"].includes(destination)) {
+    source.splice(index,1);
+    boardState[destination].push(instance);
+  }
+  else if (destination === "deck") { source.splice(index,1); boardState.deck.unshift(instance); }
+  else if (destination === "hand" && payload.from === "field") { source.splice(index,1); boardState.hand.push(instance); }
+  else if (destination === "field" && payload.from === "hand") { source.splice(index,1); boardState.field.push({...instance, attack:instance.attack ?? 1, defense:instance.defense ?? 1, countdown:instance.countdown ?? 1}); }
+  else return;
+  addBoardLog((boardCardData(instance)?.name || "カード") + "を移動"); renderBoard();
 }
 
 function renderBoard() {
   if (!boardState) return;
-
-  const hand = document.getElementById("myHand");
-  hand.innerHTML = "";
-  boardState.hand.forEach((instance, index) => {
-    const card = boardCardData(instance);
-    const button = document.createElement("button");
-    button.className = "board-hand-card";
+  const hand = document.getElementById("myHand"); hand.innerHTML = "";
+  boardState.hand.forEach((instance,index) => {
+    const card = boardCardData(instance); const button = document.createElement("button");
+    button.className = "board-hand-card"; button.draggable = true;
     const angle = (index - (boardState.hand.length - 1) / 2) * 4;
-    button.style.transform = `rotate(${angle}deg)`;
-    button.style.zIndex = String(index + 1);
-    if (card?.imageUrl) {
-      const img = document.createElement("img");
-      img.src = card.imageUrl;
-      img.alt = card.name;
-      button.appendChild(img);
-    } else {
-      button.textContent = card?.name || "カード";
-    }
-    const label = document.createElement("span");
-    label.textContent = card?.name || "カード";
-    button.appendChild(label);
-    button.onclick = () => playBoardCard(instance.uid);
-    hand.appendChild(button);
+    button.style.transform = `rotate(${angle}deg)`; button.style.zIndex = String(index+1);
+    button.addEventListener("dragstart",e=>e.dataTransfer.setData("text/plain",JSON.stringify({from:"hand",uid:instance.uid})));
+    if(card?.imageUrl){const img=document.createElement("img");img.src=card.imageUrl;img.alt=card.name;button.appendChild(img);} else button.textContent=card?.name||"カード";
+    const label=document.createElement("span");label.textContent=card?.name||"カード";button.appendChild(label);
+    button.onclick=()=>playBoardCard(instance.uid); hand.appendChild(button);
   });
-
-  const field = document.getElementById("myField");
-  field.innerHTML = "";
-  for (let i = 0; i < 5; i++) {
-    const slot = document.createElement("div");
-    slot.className = "board-slot";
-    if (boardState.field[i]) {
-      slot.appendChild(renderBoardCard(boardState.field[i], i));
-    } else {
-      slot.textContent = "空き";
-    }
+  addDropHandlers(hand,"hand");
+  const field=document.getElementById("myField"); field.innerHTML="";
+  for(let i=0;i<5;i++){
+    const slot=document.createElement("div");slot.className="board-slot";
+    if(boardState.field[i]) slot.appendChild(renderBoardCard(boardState.field[i],i)); else slot.textContent="空き";
     field.appendChild(slot);
   }
-
-  document.getElementById("myHandCount").textContent =
-    "手札 " + boardState.hand.length + " / 9";
-  document.getElementById("myDeckCount").textContent =
-    "デッキ " + boardState.deck.length;
-  document.getElementById("boardEvo").textContent = boardState.evo;
-  document.getElementById("boardHp").textContent = boardState.hp;
-  document.getElementById("boardFree").textContent = boardState.free;
-  document.getElementById("boardGraveCount").textContent =
-    boardState.grave.length;
-  document.getElementById("boardTurnLabel").textContent =
-    boardState.turn + "のターン";
-  document.getElementById("boardLog").textContent =
-    boardState.history.join("\n") || "対戦を開始しました。";
-}
-
-function editBoardCard(index) {
-  if (!boardState || !boardState.field[index]) return;
-  const instance = boardState.field[index];
-  const card = boardCardData(instance);
-  if (card?.type === "アミュレット") {
-    const value = prompt("カウントダウンを入力", instance.countdown);
-    if (value !== null && value.trim() !== "" && Number.isFinite(Number(value))) {
-      instance.countdown = Number(value);
-      addBoardLog(card.name + "のカウントダウンを " + value + " に変更");
-    }
-  } else {
-    const attack = prompt("攻撃力を入力", instance.attack);
-    if (attack === null) return;
-    const defense = prompt("体力を入力", instance.defense);
-    if (defense === null) return;
-    if (Number.isFinite(Number(attack)) && Number.isFinite(Number(defense))) {
-      instance.attack = Number(attack);
-      instance.defense = Number(defense);
-      addBoardLog(card?.name + "の攻撃力・体力を変更");
-    }
-  }
-  renderBoard();
+  addDropHandlers(field,"field");
+  const deckButton=document.getElementById("boardDeckButton");
+  if(deckButton) addDropHandlers(deckButton,"deck");
+  addDropHandlers(document.getElementById("boardDestroyedButton"),"destroyed");
+  addDropHandlers(document.getElementById("boardDiscardedButton"),"discarded");
+  addDropHandlers(document.getElementById("boardFusedButton"),"fused");
+  document.getElementById("myHandCount").textContent="手札 "+boardState.hand.length+" / 9";
+  document.getElementById("myDeckCount").textContent=boardState.deck.length;
+  document.getElementById("boardEvo").textContent=boardState.evo;
+  document.getElementById("boardHp").textContent=boardState.hp;
+  document.getElementById("boardFree").textContent=boardState.free;
+  document.getElementById("boardGraveCount").textContent=boardState.graveCount||0;
+  document.getElementById("boardTurnLabel").textContent=boardState.turn+"のターン";
+  document.getElementById("boardLog").textContent=boardState.history.join("\n")||"対戦を開始しました。";
 }
 
 function changeBoardCounter(key, amount) {
   if (!boardState) return;
-  if (key === "graveCount") {
-    boardState.graveCount = Math.max(0, (boardState.graveCount || 0) + amount);
-    document.getElementById("boardGraveCount").textContent =
-      boardState.grave.length + boardState.graveCount;
-    return;
-  }
-  boardState[key] = (boardState[key] || 0) + amount;
+  boardState[key] = Math.max(0,(boardState[key]||0)+amount);
   renderBoard();
 }
+function endBoardTurn(){if(!boardState)return;boardState.turn=boardState.turn==="自分"?"相手":"自分";addBoardLog(boardState.turn+"のターン");renderBoard();}
+function showBoardLog(){if(boardState)alert(boardState.history.join("\n")||"履歴はありません");}
 
-function endBoardTurn() {
-  if (!boardState) return;
-  boardState.turn = boardState.turn === "自分" ? "相手" : "自分";
-  addBoardLog(boardState.turn + "のターン");
-  renderBoard();
+function boardZoneName(type){return ({destroyed:"破壊",discarded:"捨てた",fused:"融合"})[type]||type;}
+function showBoardZone(type){
+  if(!boardState)return;
+  const list=boardState[type]||[];
+  openBoardPicker(boardZoneName(type),list,(instance)=>showBoardDestination(type,instance));
 }
-
-function showBoardLog() {
-  if (!boardState) return;
-  alert(boardState.history.join("\n") || "履歴はありません");
+function showBoardTokens(){
+  if(!boardState||!matchRoom)return;
+  const deck=decks.find(d=>d.id===matchRoom.deckId);
+  const tokens=(deck?.tokens||[]).map(id=>cardDatabase.find(c=>c.id===id)).filter(Boolean).map(c=>({uid:Date.now()+Math.random(),cardId:c.id}));
+  openBoardPicker("トークン",tokens,instance=>showBoardDestination("token",instance));
 }
-
-function showBoardGrave(type) {
-  if (!boardState) return;
-  const list = type === "grave" ? boardState.grave : boardState.banished;
-  const names = list.map(item => boardCardData(item)?.name || "不明なカード");
-  alert(names.length ? names.join("\n") : "カードはありません");
+function openBoardPicker(title,list,onSelect){
+  document.getElementById("boardPickerModal")?.remove();
+  const modal=document.createElement("div");modal.id="boardPickerModal";modal.className="board-zone-modal";
+  const box=document.createElement("div");box.className="board-zone-box";
+  const heading=document.createElement("div");heading.className="board-zone-title";heading.textContent=title;box.appendChild(heading);
+  if(!list.length){const empty=document.createElement("p");empty.textContent="カードはありません";box.appendChild(empty);}
+  const grid=document.createElement("div");grid.className="board-zone-grid";
+  list.forEach(instance=>{const card=boardCardData(instance);if(!card)return;const b=document.createElement("button");b.className="board-zone-card";if(card.imageUrl){const img=document.createElement("img");img.src=card.imageUrl;img.alt=card.name;b.appendChild(img);}const name=document.createElement("span");name.textContent=card.name;b.appendChild(name);b.onclick=()=>onSelect(instance);grid.appendChild(b);});
+  box.appendChild(grid);const close=document.createElement("button");close.className="modal-close";close.textContent="閉じる";close.onclick=()=>modal.remove();box.appendChild(close);modal.appendChild(box);modal.onclick=e=>{if(e.target===modal)modal.remove();};document.body.appendChild(modal);
 }
-
-function showBoardTokens() {
-  if (!boardState || !matchRoom) return;
-  const deck = decks.find(d => d.id === matchRoom.deckId);
-  const tokens = (deck?.tokens || [])
-    .map(id => cardDatabase.find(card => card.id === id))
-    .filter(Boolean);
-  if (!tokens.length) {
-    alert("このデッキに登録されたトークンはありません。");
-    return;
-  }
-  const choice = prompt(
-    "追加するトークンの番号を入力してね。\n" +
-    tokens.map((card, i) => (i + 1) + ". " + card.name).join("\n")
-  );
-  const index = Number(choice) - 1;
-  if (!Number.isInteger(index) || index < 0 || index >= tokens.length) return;
-  if (boardState.hand.length >= 9) {
-    alert("手札は9枚までだよ！");
-    return;
-  }
-  boardState.hand.push({ uid: Date.now() + Math.random(), cardId: tokens[index].id });
-  addBoardLog(tokens[index].name + "を手札に追加");
-  renderBoard();
+function showBoardDestination(source,instance){
+  const modal=document.getElementById("boardPickerModal");if(!modal)return;
+  const box=modal.querySelector(".board-zone-box");box.innerHTML="";
+  const title=document.createElement("div");title.className="board-zone-title";title.textContent=(boardCardData(instance)?.name||"カード")+" の移動先";box.appendChild(title);
+  const actions=document.createElement("div");actions.className="board-zone-actions";
+  [["手札","hand"],["盤面","field"],["デッキ","deck"]].forEach(([label,dest])=>{const b=document.createElement("button");b.textContent=label;b.onclick=()=>{if(dest==="hand"&&boardState.hand.length>=9){alert("手札は9枚までだよ！");return;}if(dest==="field"&&boardState.field.length>=5){alert("場には5枚までしか置けないよ！");return;}if(source==="token"){const copy={uid:Date.now()+Math.random(),cardId:instance.cardId};if(dest==="hand")boardState.hand.push(copy);else if(dest==="field")boardState.field.push({...copy,attack:1,defense:1,countdown:1});else boardState.deck.unshift(copy);}else{const arr=boardState[source];const i=arr.findIndex(x=>x.uid===instance.uid);if(i<0)return;const item=arr.splice(i,1)[0];if(dest==="hand")boardState.hand.push(item);else if(dest==="field")boardState.field.push({...item,attack:item.attack??1,defense:item.defense??1,countdown:item.countdown??1});else boardState.deck.unshift(item);}addBoardLog((boardCardData(instance)?.name||"カード")+"を"+label+"へ移動");modal.remove();renderBoard();};actions.appendChild(b);});
+  const back=document.createElement("button");back.textContent="戻る";back.onclick=()=>showBoardZone(source);actions.appendChild(back);box.appendChild(actions);
+}
+function showBoardDeckMenu(){
+  if(!boardState)return;
+  document.getElementById("boardPickerModal")?.remove();
+  const modal=document.createElement("div");modal.id="boardPickerModal";modal.className="board-zone-modal";
+  const box=document.createElement("div");box.className="board-zone-box";const title=document.createElement("div");title.className="board-zone-title";title.textContent="デッキ";box.appendChild(title);
+  const draw=document.createElement("button");draw.textContent="ドロー";draw.onclick=()=>{modal.remove();drawBoardCard();};box.appendChild(draw);
+  const contents=document.createElement("button");contents.textContent="デッキ内容";contents.style.marginLeft="8px";contents.onclick=()=>{const copy=[...boardState.deck];openBoardPicker("デッキ内容",copy,instance=>showDeckCardDestination(instance));};box.appendChild(contents);
+  const close=document.createElement("button");close.className="modal-close";close.textContent="閉じる";close.onclick=()=>modal.remove();box.appendChild(close);modal.appendChild(box);modal.onclick=e=>{if(e.target===modal)modal.remove();};document.body.appendChild(modal);
+}
+function showDeckCardDestination(instance){
+  const modal=document.getElementById("boardPickerModal");if(!modal)return;const box=modal.querySelector(".board-zone-box");box.innerHTML="";
+  const title=document.createElement("div");title.className="board-zone-title";title.textContent=(boardCardData(instance)?.name||"カード")+" の移動先";box.appendChild(title);
+  const actions=document.createElement("div");actions.className="board-zone-actions";
+  [["手札","hand"],["盤面","field"]].forEach(([label,dest])=>{const b=document.createElement("button");b.textContent=label;b.onclick=()=>{if(dest==="hand"&&boardState.hand.length>=9){alert("手札は9枚までだよ！");return;}if(dest==="field"&&boardState.field.length>=5){alert("場には5枚までしか置けないよ！");return;}const i=boardState.deck.findIndex(c=>c.uid===instance.uid);if(i<0)return;const item=boardState.deck.splice(i,1)[0];if(dest==="hand")boardState.hand.push(item);else boardState.field.push({...item,attack:1,defense:1,countdown:1});modal.remove();addBoardLog((boardCardData(item)?.name||"カード")+"をデッキから"+label+"へ移動");renderBoard();};actions.appendChild(b);});
+  const back=document.createElement("button");back.textContent="戻る";back.onclick=()=>showBoardDeckMenu();actions.appendChild(back);box.appendChild(actions);
 }
 
 function leaveBoard() {
